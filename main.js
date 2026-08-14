@@ -2,7 +2,7 @@ import express from 'express';
 import * as zod from 'zod';
 import 'dotenv/config';
 import OpenAI from 'openai';
-import { readFile } from 'fs/promises';
+import * as fs from 'fs/promises';
 import { changelogSchema } from "./src/llm/schema.js";
 import { extractJson } from "./src/llm/parse.js";
 
@@ -20,10 +20,123 @@ const openai = new OpenAI({
   baseURL: process.env.LLM_BASE_URL,
 });
 
-const prompt = await readFile(
+const prompt = await fs.readFile(
   new URL("./prompts/job-v1.md", import.meta.url),
   'utf8'
 );
+
+// Configuration
+const DEFAULT_TIMEOUT_MS = 30000;
+const MAX_RETRIES = 3; // initial try + 2 retries
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function jitter(base) {
+  return base + Math.floor(Math.random() * 300);
+}
+
+class TimeoutError extends Error {}
+
+async function callOpenAIWithRetries({ messages, model, timeout = DEFAULT_TIMEOUT_MS }) {
+  // Kill switch: allow operations to be disabled via env
+  if (process.env.LLM_ENABLED === 'false') {
+    const err = new Error('LLM disabled via LLM_ENABLED=false');
+    err.code = 'LLM_DISABLED';
+    throw err;
+  }
+
+  let attempt = 0;
+  let startTime;
+  while (attempt < MAX_RETRIES) {
+    attempt += 1;
+    startTime = Date.now();
+
+    const callPromise = openai.chat.completions.create({
+      model,
+      temperature: 0,
+      messages,
+    });
+
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new TimeoutError('timeout')), timeout)
+    );
+
+    try {
+      const response = await Promise.race([callPromise, timeoutPromise]);
+
+      const durationMs = Date.now() - startTime;
+      const usage = response?.usage || {};
+
+      console.log(JSON.stringify({
+        event: 'llm_call',
+        prompt_version: 'job-v1.md',
+        model,
+        input_tokens: usage.prompt_tokens ?? null,
+        output_tokens: usage.completion_tokens ?? null,
+        total_tokens: usage.total_tokens ?? null,
+        duration_ms: durationMs,
+        attempt,
+      }));
+
+      return response;
+    } catch (err) {
+      const durationMs = Date.now() - startTime;
+
+      // If the error is LLM disabled, rethrow immediately
+      if (err.code === 'LLM_DISABLED') throw err;
+
+      const status = err?.response?.status;
+
+      // Do not retry on 4xx except 429
+      if (status && [400, 401, 403].includes(status)) {
+        err.retryable = false;
+        throw err;
+      }
+
+      // If timeout, or 429 or 5xx -> retryable
+      const shouldRetry = err instanceof TimeoutError || status === 429 || (status >= 500 && status < 600);
+
+      console.log(JSON.stringify({
+        event: 'llm_call_error',
+        model,
+        attempt,
+        error: err.message,
+        status: status ?? null,
+        duration_ms: durationMs,
+        retryable: !!shouldRetry,
+      }));
+
+      if (!shouldRetry || attempt >= MAX_RETRIES) {
+        throw err;
+      }
+
+      // If 429 and Retry-After header present, respect it
+      const retryAfter = err?.response?.headers?.['retry-after'];
+      if (status === 429 && retryAfter) {
+        let waitMs = 0;
+        const asInt = parseInt(retryAfter, 10);
+        if (!Number.isNaN(asInt)) {
+          waitMs = asInt * 1000;
+        } else {
+          // try parse date
+          const date = Date.parse(retryAfter);
+          if (!Number.isNaN(date)) {
+            waitMs = Math.max(0, date - Date.now());
+          }
+        }
+        await sleep(waitMs + Math.floor(Math.random() * 300));
+      } else {
+        // exponential backoff: 1s,2s,4s plus jitter
+        const base = Math.pow(2, attempt - 1) * 1000;
+        await sleep(jitter(base));
+      }
+      // then retry
+    }
+  }
+  throw new Error('Retries exhausted');
+}
 
 
 let tasks = [
@@ -93,15 +206,15 @@ app.post('/changelog', async (req, res) => {
     const commit = result.data.commit;
 
     let response;
-   
+
     try {
-        response = await openai.chat.completions.create({
-        model: process.env.LLM_MODEL,
-        temperature: 0,
-        messages: [
-            {role : "developer", content: prompt},
-            {role: "user", content: commit }
-        ],
+        response = await callOpenAIWithRetries({
+          model: process.env.LLM_MODEL,
+          messages: [
+            { role: 'developer', content: prompt },
+            { role: 'user', content: commit }
+          ],
+          timeout: DEFAULT_TIMEOUT_MS,
         });
 
         const rawOutput = response.choices[0].message.content;
@@ -129,28 +242,32 @@ app.post('/changelog', async (req, res) => {
 
     } catch (error) {
         console.error("LLM request failed:", error);
-        return res.status(500).json({
-        error: "LLM request failed"
-        });
-    }
 
-   return res.send(response.choices[0].message.content);
+        if (error instanceof TimeoutError || error?.message === 'timeout') {
+          return res.status(504).json({ error: 'LLM request timed out' });
+        }
+
+        if (error.code === 'LLM_DISABLED') {
+          return res.status(503).json({ error: 'LLM features are disabled' });
+        }
+
+        return res.status(500).json({ error: 'LLM request failed' });
+    }
 });
 
 async function repairResponse(commit, brokenOutput, validationError, res) {
     try{
-        const retryResponse =  await openai.chat.completions.create({
-        model: process.env.LLM_MODEL,
-        temperature: 0,
-        messages: [
-            {role : "developer", content: prompt},
-            {role: "assistant", content:brokenOutput},
-            {role: "user", content: `Your previous answer was rejected for this reason: ${validationError}
-            Return only corrected JSON matching the schema. Original commit: ${commit}` }
-        ],
+        const retryResponse = await callOpenAIWithRetries({
+          model: process.env.LLM_MODEL,
+          messages: [
+            { role: 'developer', content: prompt },
+            { role: 'assistant', content: brokenOutput },
+            { role: 'user', content: `Your previous answer was rejected for this reason: ${validationError}\nReturn only corrected JSON matching the schema. Original commit: ${commit}` }
+          ],
+          timeout: DEFAULT_TIMEOUT_MS,
         });
 
-        const retryRawOutput = retryResponse[0].message.content;
+        const retryRawOutput = retryResponse.choices[0].message.content;
 
          try{
             const retryParsed = extractJson(retryRawOutput);
