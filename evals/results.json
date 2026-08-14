@@ -1,0 +1,135 @@
+{
+  "total": 8,
+  "matchChangelog": 5,
+  "matchAll": 5,
+  "results": [
+    {
+      "input": "feat(auth): add Google OAuth login",
+      "status": 200,
+      "expected": {
+        "type": "feat",
+        "scope": "auth",
+        "changelog": "Added Google OAuth login."
+      },
+      "actual": {
+        "type": "feat",
+        "scope": "auth",
+        "changelog": "Added Google OAuth login."
+      },
+      "okChangelog": true,
+      "okAll": true
+    },
+    {
+      "input": "fix(api): return 404 when task does not exist",
+      "status": 200,
+      "expected": {
+        "type": "fix",
+        "scope": "api",
+        "changelog": "Return a 404 response when a task does not exist."
+      },
+      "actual": {
+        "type": "fix",
+        "scope": "api",
+        "changelog": "Return 404 when task does not exist."
+      },
+      "okChangelog": false,
+      "okAll": false
+    },
+    {
+      "input": "chore(deps): update Express to version 5",
+      "status": 200,
+      "expected": {
+        "type": "chore",
+        "scope": "deps",
+        "changelog": "Updated Express to version 5."
+      },
+      "actual": {
+        "type": "chore",
+        "scope": "deps",
+        "changelog": "Updated Express to version 5."
+      },
+      "okChangelog": true,
+      "okAll": true
+    },
+    {
+      "input": "feat(tasks): allow users to mark tasks as completed",
+      "status": 200,
+      "expected": {
+        "type": "feat",
+        "scope": "tasks",
+        "changelog": "Users can now mark tasks as completed."
+      },
+      "actual": {
+        "type": "feat",
+        "scope": "tasks",
+        "changelog": "Added ability for users to mark tasks as completed."
+      },
+      "okChangelog": false,
+      "okAll": false
+    },
+    {
+      "input": "fix(auth): prevent expired sessions from accessing protected routes",
+      "status": 200,
+      "expected": {
+        "type": "fix",
+        "scope": "auth",
+        "changelog": "Prevented expired sessions from accessing protected routes."
+      },
+      "actual": {
+        "type": "fix",
+        "scope": "auth",
+        "changelog": "Prevented expired sessions from accessing protected routes."
+      },
+      "okChangelog": true,
+      "okAll": true
+    },
+    {
+      "input": "refactor(db): replace raw SQL queries with Prisma Client",
+      "status": 200,
+      "expected": {
+        "type": "chore",
+        "scope": "db",
+        "changelog": "Replaced raw SQL queries with Prisma Client."
+      },
+      "actual": {
+        "type": "chore",
+        "scope": "db",
+        "changelog": "Replaced raw SQL queries with Prisma Client."
+      },
+      "okChangelog": true,
+      "okAll": true
+    },
+    {
+      "input": "update stuff",
+      "status": 200,
+      "expected": {
+        "type": "chore",
+        "scope": "",
+        "changelog": "Updated the application."
+      },
+      "actual": {
+        "type": "chore",
+        "scope": "",
+        "changelog": "Updated the application."
+      },
+      "okChangelog": true,
+      "okAll": true
+    },
+    {
+      "input": "changed things",
+      "status": 200,
+      "expected": {
+        "type": "chore",
+        "scope": "",
+        "changelog": "Updated the application."
+      },
+      "actual": {
+        "type": "chore",
+        "scope": "",
+        "changelog": "Changed things."
+      },
+      "okChangelog": false,
+      "okAll": false
+    }
+  ]
+}
