@@ -1,6 +1,8 @@
 import express from 'express';
 import * as zod from 'zod';
 import 'dotenv/config';
+import OpenAI from 'openai';
+import { readFile } from 'fs/promises';
 
 const app = express();
 const port = 3000;
@@ -10,6 +12,17 @@ app.use(express.json());
 const changelogSchema = zod.object({
   commit: zod.string().min(1).max(72)
 });
+
+const openai = new OpenAI({
+  apiKey: process.env.LLM_API_KEY,
+  baseURL: process.env.LLM_BASE_URL,
+});
+
+const prompt = await readFile(
+  new URL("./prompts/job-v1.md", import.meta.url),
+  'utf8'
+);
+
 
 let tasks = [
   { id: 1, title: 'Task 1', done: false },
@@ -29,31 +42,43 @@ app.get('/tasks', (req, res) => {
   res.send(tasks);
 });
 
-app.post('/tasks', (req, res) => {
-  const title = req.body.title;
-  if (!title) {
-    return res.status(400).send({ error: 'Title is required' });
-  }
-  const newTask = {
-    id: tasks.length + 1,
-    title: title,
-    done: false
-  };
-  tasks.push(newTask);
-  res.status(201).send(newTask);
-});
+app.post('/changelog', async (req, res) => {
+  // Handle changelog submission
+  const result = changelogSchema.safeParse(req.body);
 
-app.get('/tasks/:id', (req, res) => {
-  const taskId = parseInt(req.params.id);
-  const task = tasks.find(t => t.id === taskId);
-  if (task) {
-    res.send(task);
+  if (!result.success) {
+    return res.status(400).send({
+      error: result.error.issues[0].message
+    });
   }
-  else {
-    res.status(404).send({ error: `Task ${taskId} not found` });
+
+  if (process.env.LLM_STUB === '1') {
+    return res.send({ message: "STUB_MODE -> feat(auth): add Google OAuth login" });
+  }
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: process.env.LLM_MODEL,
+      temperature: 0,
+      messages: [
+        { role: "developer", content: prompt },
+        { role: "user", content: `Generate a changelog entry for the following commit: ${req.body.commit}` }
+      ],
+    });
+
+    // `response` shape: response.choices[0].message.content
+    const message = response?.choices?.[0]?.message?.content;
+    if (!message) {
+      return res.status(502).send({ error: 'Invalid response from LLM' });
+    }
+
+    return res.send({ message });
+  }
+  catch (err) {
+    console.error('LLM error', err);
+    return res.status(500).send({ error: 'LLM request failed' });
   }
 });
-
 app.put('/tasks/:id', (req, res) => {
   const taskId = parseInt(req.params.id);
   const task = tasks.find(t => t.id === taskId);
@@ -86,7 +111,7 @@ app.delete('/tasks/:id', (req, res) => {
   }
 });
 
-app.post('/changelog', (req, res) => {
+app.post('/changelog', async (req, res) => {
   // Handle changelog submission
    const result = changelogSchema.safeParse(req.body);
 
@@ -99,6 +124,18 @@ app.post('/changelog', (req, res) => {
   if (process.env.LLM_STUB === '1') {
     return res.send({ message: "STUB_MODE -> feat(auth): add Google OAuth login" });
   }
+
+  const response = await openai.chat.completions.create({
+    model: process.env.LLM_MODEL,
+    temperature: 0,
+    messages: [
+        {role : "developer", content: prompt},
+        { role: "user", content: `Generate a changelog entry for the following commit: ${req.body.commit}` }
+    ],
+   });
+   console.log('LLM response', response);
+
+   return res.send(response.choices[0].message.content);
 });
 
 
