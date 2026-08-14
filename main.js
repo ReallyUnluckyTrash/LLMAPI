@@ -1,9 +1,15 @@
 import express from 'express';
+import * as zod from 'zod';
+import 'dotenv/config';
 
 const app = express();
 const port = 3000;
 
 app.use(express.json());
+
+const changelogSchema = zod.object({
+  commit: zod.string().min(1).max(72)
+});
 
 let tasks = [
   { id: 1, title: 'Task 1', done: false },
@@ -77,6 +83,21 @@ app.delete('/tasks/:id', (req, res) => {
   }
   else {
     res.status(404).send({ error: `Task ${taskId} not found` });
+  }
+});
+
+app.post('/changelog', (req, res) => {
+  // Handle changelog submission
+   const result = changelogSchema.safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).send({
+      error: result.error.issues[0].message
+    });
+  }
+
+  if (process.env.LLM_STUB === '1') {
+    return res.send({ message: "STUB_MODE -> feat(auth): add Google OAuth login" });
   }
 });
 
